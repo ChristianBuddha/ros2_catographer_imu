@@ -13,7 +13,8 @@ def generate_launch_description():
 
     pkg_path = get_package_share_directory("my_depth_slam")
     xacro_file = os.path.join(pkg_path, "urdf", "base_with_cam.urdf.xacro")
-    slam_config = os.path.join(pkg_path, "config", "mapper_params_online_async.yaml")
+    lua_file = "my_cartographer.lua"
+    lua_config = os.path.join(pkg_path, "config")
 
     robot_description_config = xacro.process_file(xacro_file)
     robot_description = {"robot_description": robot_description_config.toxml()}
@@ -42,39 +43,22 @@ def generate_launch_description():
             parameters=[robot_description, {"use_sim_time": use_sim_time}]
         ),
 
-        # ───── SLAM Toolbox ─────
+        # ───── SL-LiDAR A2M12 노드 ─────
         Node(
-            package='slam_toolbox',
-            executable='async_slam_toolbox_node',
-            name='slam_toolbox',
-            output='screen',
-            parameters=[
-                slam_config,
-                {'use_sim_time': use_sim_time},
-                {'base_frame': 'base_footprint'},
-                {'odom_frame': 'odom'},
-                {'map_frame': 'map'},
-                {'publish_tf_map': True},
-                {'publish_pose': True}, 
-            ]
+            package="sllidar_ros2",
+            executable="sllidar_node",
+            name="sllidar_a2m12",
+            output="screen",
+            parameters=[{
+                "serial_port": "/dev/ttyUSB0",
+                "serial_baudrate": 256000,
+                "frame_id": "laser",
+                "inverted": False,
+                "angle_compensate": True
+            }]
         ),
 
-        # ▶ RF2O Laser Odom
-        Node(
-            package='rf2o_laser_odometry',
-            executable='rf2o_laser_odometry_node',
-            name='rf2o_laser_odometry',
-            output='screen',
-            parameters=[{
-                'laser_scan_topic' : '/scan',
-                'odom_topic' : '/odom_rf2o',
-                'publish_tf' : True,
-                'base_frame_id' : 'base_link',
-                'odom_frame_id' : 'odom',
-                'init_pose_from_topic' : '',
-                'freq' : 30.0}],
-        ),
-        #───── RealSense D435i IMU Only ─────
+        # ───── RealSense D435i IMU Only ─────
         Node(
             package="realsense2_camera",
             executable="realsense2_camera_node",
@@ -105,47 +89,47 @@ def generate_launch_description():
             parameters=[{
                 "use_mag": False,
                 "publish_tf": False,
-                "fixed_frame": "base_footprint"
+                "fixed_frame": "imu_link    "
             }],
             remappings=[
                 ("imu/data_raw", "/camera/d435i/imu")
             ]
         ),
-        # ───── SL-LiDAR A2M12 노드 ─────
-        Node(
-            package="sllidar_ros2",
-            executable="sllidar_node",
-            name="sllidar_a2m12",
-            output="screen",
-            parameters=[{
-                "serial_port": "/dev/ttyUSB0",  # 실제 연결된 포트 확인해서 수정 가능
-                "serial_baudrate": 256000,
-                "frame_id": "laser",
-                "inverted": False,
-                "angle_compensate": True
-            }]
-        ),
 
 
-        
-        # ───── EKF (IMU → odom 추정) ─────
+        # ───── Cartographer 노드 ─────
         Node(
-            package="robot_localization",
-            executable="ekf_node",
-            name="ekf_filter_node",
+            package="cartographer_ros",
+            executable="cartographer_node",
+            name="cartographer_node",
             output="screen",
-            parameters=[
-                "/home/hs/ros_ws/src/my_depth_slam/config/ekf_imu.yaml",
-                {"use_sim_time": use_sim_time}
+            parameters=[{"use_sim_time": use_sim_time}],
+            arguments=[
+                "-configuration_directory", lua_config,
+                "-configuration_basename", lua_file
+            ],
+            remappings=[
+                ("scan", "/scan")
             ]
         ),
         
+        Node(
+            package='cartographer_ros', 
+            executable='cartographer_occupancy_grid_node',
+            name='cartographer_occupancy_grid_node',
+            output='screen',    
+            parameters=[
+                {'resolution': 0.05, 'publish_period_sec': 1.0, 'trajectory_id': 0}
+            ]
+        ),
+
+
         # ───── static transform: base_footprint → laser ─────
         Node(
             package='tf2_ros',
             executable='static_transform_publisher',
             name='laser_to_base',
-            arguments=['0', '0', '0.2', '0', '0', '0', 'base_footprint', 'laser']
+            arguments=['0', '0', '0.2', '0', '0', '0', 'base_link', 'laser']
         ),
 
         # ───── RViz2 ─────
